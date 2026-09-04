@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Dark Mode
 // @namespace    https://greasyfork.org/en/users/1434751-poland-fun
-// @version      1.09
+// @version      1.12.1
 // @description  Enable dark mode in WME.
 // @author       poland_fun
 // @contributor	 kid4rm90s and luan_tavares_127
@@ -129,9 +129,35 @@ Version
 1.08 - Fixed -
         - Hover on segment restriction table
         - Waze Edit Count Session History
-1.09. - Fixed -
+1.09 - Fixed -
 		- Clicksaver road type chip border color override in compact mode
-
+1.10 - Fixed - 
+		- Fixed for visual + towards instruction icons in turn instructions panel
+		- Fixed for URC-E comment box close button color
+		- Fixed for WME Bookmarks
+		- Fixed for UR Colors
+		- Other bug fixes and memory leaks improvements
+1.11 - Fixed - 
+		- Fixed for place opening hours delete icon showing incorrect color
+1.11.1 - Fixed - 
+		- Added support for WME AD to BS Calendar pop-up
+1.11.5 - Fixed - 
+		- Fixed for WME PIE script compatibility
+		- Fixed for WME AD to BS Calendar pop-up (forgot to add some CSS in 1.11.1)
+		1.11.6 - Fixed - 
+		- Fixed for WME PIE script compatibility for pie resize and rotate buttons
+1.11.7 - Fixed -
+		- Fixed for E50 Geometry Information Script dark mode compatibility
+		- Added support for E85 Street Geometry Script
+		- Added support for E95 Script
+1.11.8 - Fixed -
+		- Added WME Easy Storage Manager dark theme support
+1.11.9 - Fixed -
+		- Now the EV charger icons will have a filter applied to them in dark mode to make them more visible.
+1.12.0 - Fixed -
+		- Added Theme toggle below Settings icon
+1.12.1 - Fixed -
+		- Fixed for Lane Tools delete lane buttons not being visible in dark mode
 */
 
 /* global W */
@@ -141,108 +167,105 @@ Version
 /* When you click buttons, they still go white */
 
 (function main() {
-	"use strict";
+  ('use strict');
+	const updateMessage = '<strong>Fixed :</strong><br> - Fixed for Lane Tools delete lane buttons not being visible in dark mode <br>';
+  const scriptName = GM_info.script.name;
+  const scriptVersion = GM_info.script.version;
+  const downloadUrl = 'https://greasyfork.org/scripts/526924-wme-dark-mode/code/WME%20Dark%20Mode.user.js';
+  let profileTries = 0;
+  // Currently it is 60 retries (seconds) since we can only add this after a user is
+  // logged in. Change this in the future to be smarter. The quick check is lightweight
+  // so it should not bog anything down.
+  let maxUIRetries = 60;
 
-	const updateMessage  = 'Fixed -<br>- Clicksaver road type chip border color override in compact mode ';
-	const scriptName     = GM_info.script.name;
-	const scriptVersion  = GM_info.script.version;
-	const downloadUrl    = 'https://greasyfork.org/scripts/526924-wme-dark-mode/code/WME%20Dark%20Mode.user.js';
-	let   profileTries   = 0;
-	let   settingsTries  = 0;
-    // Currently it is 60 retries (seconds) since we can only add this after a user is
-    // logged in. Change this in the future to be smarter. The quick check is lightweight
-    // so it should not bog anything down.
-    let   maxUIRetries   = 60;
+  let navbarThemeTries = 0;
+  let navbarThemeTimeoutId = null;
+  let navbarThemeButton = null;
 
-    var lightButton;
-    var darkButton;
-    var autoButton;
+  var darkModeSwitch;
 
-    var darkModeSwitch;
+  // Store references for cleanup
+  let mainObserver = null;
+  let chipObserver = null;
+  let profileTimeoutId = null;
+  const themeMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  const themeAbortController = new AbortController();
+  let styleInjected = false;
+  let discussStyleInjected = false;
 
-    function updateUI() {
-        const theme = getPreferredTheme();
-        let currAuto = window.matchMedia('(prefers-color-scheme: dark)').matches ? "Dark" : "Light";
+  function updateUI() {
+    const theme = getPreferredTheme();
+    let currAuto = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'Dark' : 'Light';
 
-        // Let's make sure that the buttons were made.
-        // Since they are made together, we just check that
-        // one is not null
-        if (lightButton) {
-            lightButton.value = theme == 'light' ? "true" : "false";
-            darkButton.value  = theme == 'dark'  ? "true" : "false";
-            autoButton.value  = theme == 'auto'  ? "true" : "false";
-
-            lightButton.color = theme == 'light' ? "primary" : "secondary";
-            darkButton.color  = theme == 'dark'  ? "primary" : "secondary";
-            autoButton.color  = theme == 'auto'  ? "primary" : "secondary";
-
-            autoButton.textContent  = `Auto (${currAuto})`;
-        }
-
-        if (darkModeSwitch) {
-            // We want the toggle to toggle either dark or auto
-            // on or off. So if we are light themed, the text depends
-            // on the last theme.
-
-            // If last theme is dark, the toggle turns "Dark Theme" on/off
-            // If last theme is auto, the toggle turns "Auto Theme" on/off
-
-            if (theme == "auto" ||
-                (theme == "light" && getPreviousTheme() == "auto")) {
-                darkModeSwitch.textContent = `Auto Theme (${currAuto})`;
-            } else {
-                darkModeSwitch.textContent = "Dark Theme";
-            }
-
-            if (theme == "auto") {
-                // Auto always counts as true so that turning it 'off' will
-                // always go to light.
-                darkModeSwitch.checked = true;
-            } else {
-                darkModeSwitch.checked = theme == "dark" ? true : false;
-            }
-        }
+    if (navbarThemeButton) {
+      navbarThemeButton.textContent = theme !== 'light' ? 'Light' : 'Dark';
     }
 
-	function getPreviousTheme() {
-        return GM_getValue('wz-previous-theme', 'dark');
-	}
+    if (darkModeSwitch) {
+      // We want the toggle to toggle either dark or auto
+      // on or off. So if we are light themed, the text depends
+      // on the last theme.
 
-	function getPreferredTheme() {
-        return GM_getValue('wz-theme', 'dark');
-	}
+      // If last theme is dark, the toggle turns "Dark Theme" on/off
+      // If last theme is auto, the toggle turns "Auto Theme" on/off
 
-    function setPreferredTheme(theme) {
-        // We need to keep track of our last theme to use it in
-        // the text for the toggle located under the profile box
-        const currTheme = getPreferredTheme();
+      if (theme == 'auto' || (theme == 'light' && getPreviousTheme() == 'auto')) {
+        darkModeSwitch.textContent = `Auto Theme (${currAuto})`;
+      } else {
+        darkModeSwitch.textContent = 'Dark Theme';
+      }
 
-        // Since we now keep track of the last theme, we only want
-        // to update the theme if it is different
-        if (theme != currTheme) {
-            GM_setValue('wz-previous-theme', currTheme);
-            GM_setValue('wz-theme', theme);
-        }
+      if (theme == 'auto') {
+        // Auto always counts as true so that turning it 'off' will
+        // always go to light.
+        darkModeSwitch.checked = true;
+      } else {
+        darkModeSwitch.checked = theme == 'dark' ? true : false;
+      }
     }
+  }
 
-    GM_addValueChangeListener("wz-theme", function(key, oldValue, newValue, remote) {
-        if (!discussRegex.test(window.location.href)) {
-            updateUI();
-            setTheme();
-        }
-    });
+  function getPreviousTheme() {
+    return GM_getValue('wz-previous-theme', 'dark');
+  }
 
-    // Detect changes in the system theme.
-    // We always need to update the UI to change the text in ()s - Auto Mode ([mode])
-    // Calling setTheme even if there is no need to change is fine
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', event => {
-        if (!discussRegex.test(window.location.href)) {
-            updateUI();
-            setTheme();
-        }
-    });
+  function getPreferredTheme() {
+    return GM_getValue('wz-theme', 'dark');
+  }
 
-    const discussCSSModifications = `
+  function setPreferredTheme(theme) {
+    // We need to keep track of our last theme to use it in
+    // the text for the toggle located under the profile box
+    const currTheme = getPreferredTheme();
+
+    // Since we now keep track of the last theme, we only want
+    // to update the theme if it is different
+    if (theme != currTheme) {
+      GM_setValue('wz-previous-theme', currTheme);
+      GM_setValue('wz-theme', theme);
+    }
+  }
+
+  GM_addValueChangeListener('wz-theme', function (key, oldValue, newValue, remote) {
+    if (!discussRegex.test(window.location.href)) {
+      updateUI();
+      setTheme();
+      scheduleEVChargerFilter();
+    }
+  });
+
+  // Detect changes in the system theme.
+  // We always need to update the UI to change the text in ()s - Auto Mode ([mode])
+  // Calling setTheme even if there is no need to change is fine
+  themeMediaQuery.addEventListener('change', (event) => {
+      if (!discussRegex.test(window.location.href)) {
+        updateUI();
+        setTheme();
+      scheduleEVChargerFilter();
+      }
+  }, { signal: themeAbortController.signal });
+
+  const discussCSSModifications = `
         /*********** WME Wazebar ***********************************************/
 			#WazeBarSettings,
 			.flex-column,
@@ -284,7 +307,7 @@ Version
             }
     `;
 
-    const cssModifications = `
+  const cssModifications = `
 			/* Dark mode palette found in the chat code */
 			[wz-theme="dark"] {
 				--alarming: #ff8f8f;
@@ -583,6 +606,11 @@ Version
                 filter: invert(1);
             }
 
+			[wz-theme="dark"] #li-del-rev-btn,
+			[wz-theme="dark"] #li-del-fwd-btn {
+                background-color: var(--always_dark_surface_default) !important;
+            }
+
             /************************* WME Nav History **********************************************************/
             [wz-theme="dark"] .nav-history-container {
                 background-color: var(--background_default) !important;
@@ -679,6 +707,7 @@ Version
 
 			/* Turn Instructions */
 			[wz-theme="dark"] .turn-instructions-panel .exit-signs,
+			[wz-theme="dark"] .container--AW7A9,
 			[wz-theme="dark"] .turn-instructions-panel .turn-instructions,
 			[wz-theme="dark"] .turn-instructions-panel .towards-instructions {
 				background: var(--always_dark_surface_default);
@@ -693,6 +722,9 @@ Version
 			[wz-theme="dark"] .wz-tooltip-content-holder {
 				background-color: var(--background_default);
 			}
+			[wz-theme="dark"] .turn-instructions-panel .exit-sign-item>i.w-icon-x, .turn-instructions-panel .turn-instruction-item>i.w-icon-x  {
+      			color: initial;
+    		}
 
 			/* Date Range Pickers */
 			[wz-theme="dark"] .daterangepicker {
@@ -773,6 +805,10 @@ Version
 				color: var(--content_p1) !important;
 			}
 
+			[wz-theme="dark"] #sidepanel-urc-e .URCE-legend.urStyle {
+				background-color: var(--always_dark_surface_default) !important;
+			}
+
 			/* Grey screen when your save has errors */
 			[wz-theme="dark"] #map-viewport-overlay {
 				background-color: var(--background_default);
@@ -800,6 +836,7 @@ Version
 
 			[wz-theme="dark"] .city-name-marker:hover,
 			[wz-theme="dark"] .city-name-marker.selected {
+				background-color: #00ece3;
 				color: black;
 			}
 
@@ -879,6 +916,7 @@ Version
 			}
 
 			/* Turn, Segment Closures */
+	
 			[wz-theme="dark"] .closure {
 				background: var(--background_default) !important;
 			}
@@ -910,6 +948,12 @@ Version
 			[wz-theme="dark"] #WWSU-script-update-info {
 				background-color: var(--background_default) !important;
 			}
+    /* Script update message */
+			[wz-theme="dark"] #WTSU-Container,
+			[wz-theme="dark"] .WTSU-script-item,
+			[wz-theme="dark"] #WTSU-script-update-info {
+				background-color: var(--background_default) !important;
+			}				
 
 			/* WME Toolbox Extension */
 			[wz-theme="dark"] .tb-tabContainer {
@@ -1020,7 +1064,7 @@ Version
 				background-color: var(--background_default);
 			}
 
-			/* UR List */
+    /************* UR List ********************************/
 			[wz-theme="dark"] .list-item-card-title {
 				color: var(--content_p1) !important;
 			}
@@ -1047,6 +1091,12 @@ Version
 			[wz-theme="dark"] #btnRSSave {
 				color: white !important;
 			}
+
+			[wz-theme="dark"] #inRSSaveName,
+			[wz-theme="dark"] tbody input[type="text"], 
+			[wz-theme="dark"] tbody input[type="number"] {
+			color: var(--content_p1) !important; /* font color overrided */
+			} 
 
 			/* UR-MP Tracking Plugin */
 			[wz-theme="dark"] .popup-pannel-trigger-class-FilterUR,
@@ -1166,11 +1216,13 @@ Version
 			[wz-theme="dark"] .secondary-toolbar .toolbar-button {
 				background-color: var(--background_default) !important;
 			}
+
 /* Container + table base */
 [wz-theme="dark"] #wecm-time-history-table {
   background: var(--always_dark_background_default);
   border: 1px solid var(--always_dark_inactive) !important;
 }
+
 [wz-theme="dark"] #wecm-time-history-table table {
   background: var(--always_dark_background_default);
   color: white;
@@ -1235,6 +1287,11 @@ Version
 				--wz-button-background-color: var(--always_dark_surface_default);
 			}
 
+	/*Place opening hours delete icon*/
+			[wz-theme="dark"] wz-button.opening-hours-delete {
+				--wz-button-background-color: var(--always_dark_surface_default);
+			}
+
 			/*Lanes and road width*/
 			[wz-theme="dark"] .direction-lanes .lane-instruction .drawing .letter-circle {
 				background-color: var(--background_default) !important;
@@ -1260,25 +1317,12 @@ Version
 				background-color: black !important;
 			}
 
-			/* FUME Plugin */
-			[wz-theme="dark"] #WMEFUzoom {
-				background-color: var(--background_default) !important;
-			}
-
-			[wz-theme="dark"] #WMEFUzoom_zoomin {
-				background-color: var(--background_default) !important;
-			}
-
-			[wz-theme="dark"] #WMEFUzoom_zoomout {
-				background-color: var(--background_default) !important;
-			}
-
-			[wz-theme="dark"] #OpenLayers_Control_PanZoomBar_ZoombarOpenLayers_Map_136 {
-				background-color: var(--background_default) !important;
-			}
-
-			[wz-theme="dark"] #WMEFUzoom_OpenLayers_Map_136 {
-				background-color: var(--background_default) !important;
+	/*********** WME FUME *************************************/
+			[wz-theme="dark"] .yslider-stops,
+			[wz-theme="dark"] .olButton,
+			[wz-theme="dark"] .olControlPanZoomBar,
+			[wz-theme="dark"] .slider {
+			background-color: var(--background_default) !important;
 			}
 
 			/* I am not 100% positive this was the FUME update box */
@@ -1298,7 +1342,7 @@ Version
 				background-color: #3c4043 !important;
 			}
 
-			/* RA Util window */
+	/*RA Util window*/
 			[wz-theme="dark"] #RAUtilWindow,
 			[wz-theme="dark"] #SSUtilWindow {
 				background-color: var(--background_default) !important;
@@ -1310,12 +1354,16 @@ Version
 			}
 
 			/******E50 Geometry information Script ********************************************/
+			[wz-theme="dark"] .wme-ui-modal.e50 li a.nonumber:hover,
 			[wz-theme="dark"] .e50 fieldset legend,
 			[wz-theme="dark"] .e50 li a:hover,
 			[wz-theme="dark"] .e50 li a.noaddress:hover {
 				background-color: var(--always_dark_surface_default) !important;
 			}
 
+			[wz-theme="dark"] .wme-ui-modal,
+			[wz-theme="dark"] .wme-ui-modal-close,
+			[wz-theme="dark"] .wme-ui-modal.e50 li a.nonumber,
 			[wz-theme="dark"] .wme-ui-panel-container,
 			[wz-theme="dark"] .wme-ui-close-panel,
 			[wz-theme="dark"] .e50 li a.noaddress,
@@ -1331,7 +1379,21 @@ Version
 				color: var(--content_p1) !important;
 			}
 
-			/*Address Point Helper*/
+    [wz-theme="dark"] .controls-container.e50 input {
+    color: var(--content_p2) !important;  /*color overrided*/
+    }
+
+/******E85 Street Geometry ********************************************/
+			[wz-theme="dark"] .wme-ui-fieldset-legend {
+				background-color: var(--always_dark_surface_default) !important;
+			}
+
+/******E95  ********************************************/
+			[wz-theme="dark"] .e95 .wme-ui-fieldset-content p {
+				color: var(--content_p2) !important;
+				}
+
+/**********************Address Point Helper*****************************/
 			[wz-theme="dark"] .waze-btn.waze-btn-white {
 				background-color: var(--background_default) !important;
 			}
@@ -1376,7 +1438,7 @@ Version
 				background-color: var(--always_dark_surface_default) !important;
 			}
 
-			/*WME Geometries*/
+/**********************WME Geometries************************************/
 			[wz-theme="dark"] .geometries-cb-label {
 				color: var(--content_p1) !important;
 			}
@@ -1409,7 +1471,7 @@ Version
 				color: var(--content_p1) !important;
 			}
 
-			/*WME Validator*/
+/******************* WME Validator *************************************/
 			[wz-theme="dark"] c2821834349>input:disabled+label,
 			[wz-theme="dark"] .c2821834349>input:disabled+label {
 				color: var(--content_p1) !important;
@@ -1433,12 +1495,12 @@ Version
 				background-color: var(--always_dark_surface_default) !important;
 			}
 
-			/*Re-lock Segments & POI*/
+/***** Re-lock Segments & POI***********************************************/	
 			[wz-theme="dark"] .tg .tg-header {
 				background-color: var(--always_dark_surface_default) !important;
 			}
 
-			/* WME Locksmith */
+/***** WME Locksmith *****************************************************/ 
 			[wz-theme="dark"] .ls-Wrapper {
 				background-color: var(--background_default) !important;
 			}
@@ -1465,13 +1527,14 @@ Version
 				background-color: var(--always_dark_inactive) !important;
 			}
 
-			/*Wide Area Lens*/
+/**** Wide Area Lens ******************************************************/	
 			[wz-theme="dark"] .btn.btn-primary {
 				background-color: var(--always_dark_surface_default) !important;
 			}
 
 			/**** Closure helper ******************************************************/
-			[wz-theme="dark"] .wmech_closurebutton.wmech_presetdeletebutton {
+			[wz-theme="dark"] .wmech_closurebutton.wmech_presetdeletebutton,
+			[wz-theme="dark"] button#wmechButton1.wmech_closurebutton {
 				background-color: var(--always_dark_surface_default) !important;
 			}
 
@@ -1500,6 +1563,27 @@ Version
 			[wz-theme="dark"] #uroAlerts,
 			[wz-theme="dark"] #content {
 				background-color: var(--background_default) !important;
+			}
+
+/****** Place Interface Enhancement PIE **************************************/
+			[wz-theme="dark"] #divPlaceFilter #piePlaceFilter,
+			[wz-theme="dark"] #divPlaceNamesFontCustomization input {
+			color: var(--content_p1) !important; /* overrided */
+			}
+
+			[wz-theme="dark"] #pieViewEditGeom {
+			background-color: var(--background_default) !important;
+			}
+			[wz-theme="dark"] #pierotate,
+			[wz-theme="dark"] #pieresize {
+			color: var(--content_p1) !important;
+			}
+
+
+/****** Open Other Maps OOM **************************************/
+    [wz-theme="dark"] fieldset #txtOOMLanguage,
+	[wz-theme="dark"] #txtOOMMyMapLink {
+    color: var(--content_p2) !important; /* Overrided */
 			}
 
 			/*********** EVCS Icons *************************************************/
@@ -1595,12 +1679,188 @@ Version
                 /* This is being inverted for the chat bubble. We want black,
                    so we say white */
                 background-color: white !important;
-            }`;
+            }
 
-    // This CSS block cannot be part of the 'theme' because the base pallete
-    // does not exist inside the element we are modifying it, and it seems
-    // overkil to add it for one element.
-    const UR_text_area = `
+/*********** WME Live Map Alert Overlay ***********************************************/			
+            [wz-theme="dark"] #divLMAO {
+                background-color: var(--background_default) !important;
+                box-shadow: var(--always_dark_inactive) 5px 5px 10px !important;
+            }
+
+/*********** Nepali WMS Layers ***********************************************/			
+            [wz-theme="dark"] #wms-info-popup {
+                background-color: var(--background_default) !important;
+            }
+
+/*********** WME Bookmarks ***********************************************/			
+            [wz-theme="dark"] .bkm-edit-form-container,
+			[wz-theme="dark"] #divContent,
+			[wz-theme="dark"] #divShareContent,
+			[wz-theme="dark"] #divHistoContent,
+			[wz-theme="dark"] .divContainer {
+               background-color: var(--background_default) !important;
+            }
+			[wz-theme="dark"] .bkm-item {
+			   background-color: var(--always_dark_inactive) !important;
+			}
+			[wz-theme="dark"] .bkm-item:hover, .bkm-actions:hover {
+				background-color: var(--background_default) !important;
+				border-color: var(--always_dark_surface_default) !important;
+			}
+			[wz-theme="dark"] .bkm-actions:hover {
+				background-color: var(--background_default) !important;
+			}
+			
+			[wz-theme="dark"] .bkm-edit-form-container label {
+				color: var(--content_p2) !important;
+			}
+				
+/*********** WME UR Colors ***********************************************/
+			[wz-theme="dark"] #languageColorConfig.lcs-ui {
+				--lcs-gap: 6px;
+				--lcs-radius: 12px;
+				color: var(--content_p1) !important;
+			}
+
+			[wz-theme="dark"] #languageColorConfig.lcs-ui .lcs-accordion details {
+				background-color: var(--background_default) !important;
+			}
+
+			[wz-theme="dark"] #languageColorConfig.lcs-ui .lcs-section {
+				background-color: var(--always_dark_surface_default) !important;
+			}
+			
+			[wz-theme="dark"] #languageColorConfig.lcs-ui select {
+				background-color: var(--always_dark_surface_default) !important;
+			}
+
+			[wz-theme="dark"] #languageColorConfig.lcs-ui .lcs-muted {
+				color: var(--content_p2) !important;
+			}
+
+			[wz-theme="dark"] #languageColorConfig.lcs-ui button {
+				background: var(--always_dark_surface_default);
+			}
+			
+			[wz-theme="dark"] #languageColorConfig.lcs-ui button:hover {
+				background: var(--always_dark_inactive);
+			}
+
+			[wz-theme="dark"] #languageColorConfig.lcs-ui .lcs-details {
+				background: var(--background_default) !important;
+			}
+
+/*********** WME AD to BS Date Converter *******************************************/	
+			[wz-theme="dark"] .bs-calendar-popup {
+				background: var(--background_default) !important;
+			}
+
+			[wz-theme="dark"] #closure_startDate-bs-val,
+			[wz-theme="dark"] #closure_endDate-bs-val,
+			[wz-theme="dark"] #wmeac-advanced-closure-dialog-rangestartdate-bs-val,
+			[wz-theme="dark"] #wmeac-advanced-closure-dialog-rangeenddate-bs-val {
+				color: var(--content_p1) !important;
+			}
+
+			[wz-theme="dark"] .bs-calendar-popup table td:hover {
+				background: var(--always_dark_inactive) !important;
+			}
+
+			[wz-theme="dark"] .bs-calendar-popup table th {
+				color: var(--content_p1) !important;
+			}
+			/* Targets the Date (First span) */
+			[wz-theme="dark"]  #wme-ad-bs-today span:nth-of-type(1) {
+				color: #ffcc00 !important; /* Example: Gold */
+			}
+
+			/* Targets the Time (Second span) */
+			[wz-theme="dark"] #wme-ad-bs-today span:nth-of-type(2) {
+				color: #00ffcc !important; /* Example: Teal */
+			}
+
+/*********** WME Easy Storage Manager *******************************************/
+			/* Help panel card backgrounds and all descendant divs */
+			[wz-theme="dark"] #esm-dropbox-help-panel div,
+			[wz-theme="dark"] #esm-gdrive-help-panel div {
+				background: var(--background_default) !important;
+				color: var(--content_p1) !important;
+				border-color: var(--hairline) !important;
+			}
+
+			/* Token input field */
+			[wz-theme="dark"] #esm-dropbox-token-input {
+				background: var(--surface_default) !important;
+				color: var(--content_p1) !important;
+				border-color: var(--hairline) !important;
+			}
+
+			/* Status text in help panels */
+			[wz-theme="dark"] #esm-dropbox-token-status,
+			[wz-theme="dark"] #esm-gdrive-status {
+				color: var(--content_p2) !important;
+			}
+
+			/* Hide/show toggle and Google login button (exclude red/green action buttons) */
+			[wz-theme="dark"] #esm-dropbox-help-panel button:not(#esm-dropbox-token-save):not(#esm-dropbox-token-clear),
+			[wz-theme="dark"] #esm-gdrive-help-panel button:not([style*="ef4444"]) {
+				background: var(--surface_default) !important;
+				color: var(--content_p1) !important;
+				border-color: var(--hairline) !important;
+				box-shadow: none !important;
+			}
+
+			/* Auto-save section */
+			[wz-theme="dark"] #esm-autosave-section {
+				background: var(--surface_default) !important;
+				border-color: var(--hairline) !important;
+				color: var(--content_p1) !important;
+			}
+
+			[wz-theme="dark"] #esm-autosave-section label,
+			[wz-theme="dark"] #esm-autosave-section span {
+				color: var(--content_p1) !important;
+			}
+
+			[wz-theme="dark"] #esm-autosave-interval,
+			[wz-theme="dark"] #esm-autosave-target {
+				background: var(--background_default) !important;
+				color: var(--content_p1) !important;
+				border-color: var(--hairline) !important;
+			}
+
+			/* Key list container (import/restore checkboxes) */
+			[wz-theme="dark"] #key-list-container {
+				background: var(--surface_default) !important;
+				color: var(--content_p1) !important;
+				border-color: var(--hairline) !important;
+			}
+
+			[wz-theme="dark"] #key-list-container label {
+				color: var(--content_p1) !important;
+			}
+
+			/* WazeWrap tab text */
+			[wz-theme="dark"] #esm-tab,
+			[wz-theme="dark"] #esm-tab p,
+			[wz-theme="dark"] #esm-title {
+				color: var(--content_p1) !important;
+			}
+
+			/* W.userscripts sidebar tab text */
+			[wz-theme="dark"] #easy-storage-manager-tab p {
+				color: var(--content_p1) !important;
+			}
+
+/*********** WME EV Chargers plug color *******************************************/
+			/* Applied via JS (CSS injected into wz-autocomplete shadow root) - see scheduleEVChargerFilter() */
+
+			`;
+
+  // This CSS block cannot be part of the 'theme' because the base pallete
+  // does not exist inside the element we are modifying it, and it seems
+  // overkil to add it for one element.
+  const UR_text_area = `
 			.wz-textarea .wz-textarea-inner-container textarea {
 				background-color: white;
 				color: black !important;
@@ -1608,282 +1868,367 @@ Version
 				border-color: white !important;
 			}`;
 
-    function setTheme() {
-        const theme = getPreferredTheme();
+  function setTheme() {
+    const theme = getPreferredTheme();
 
-        if (theme == 'auto') {
-            // If the theme is auto, look up the system theme
-            document.documentElement.setAttribute('wz-theme', (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-        } else {
-            document.documentElement.setAttribute('wz-theme', theme);
-        }
-    }
-
-    function changeToLight() {
-        setPreferredTheme('light');
-    }
-    function changeToDark() {
-        setPreferredTheme('dark');
-    }
-    function changeToAuto() {
-        setPreferredTheme('auto');
-    }
-
-    // The toggle toggles between light and the last theme ('dark' or 'auto')
-    // Since this only runs when the toggle is clicked, when being turned 'on',
-    // the current theme will always be light, which will make the last theme
-    // always dark or auto.
-    function toggleTheme(event) {
-        let theme = "light";
-
-        if (event.target.checked) {
-            if (getPreviousTheme() == "auto") {
-                theme = "auto";
-            } else {
-                theme = "dark";
-            }
-        }
-
-        setPreferredTheme(theme);
-
-        // The local storage listener will do the actual theme change.
-        // We do not need to call setTheme(...) ecplicitly here.
-    }
-
-    // Function to inject styles into the page
-    function injectStyle() {
-        let styleElement = document.createElement('style');
-        styleElement.innerHTML = cssModifications;
-        document.head.appendChild(styleElement);
-    }
-
-    function injectDiscussStyle() {
-        let styleElement = document.createElement('style');
-        styleElement.innerHTML = discussCSSModifications;
-        document.head.appendChild(styleElement);
-    }
-
-    function addProfileToggle() {
-        let userBox = document.querySelector('wz-user-box');
-        let wzMenuItem = userBox?.querySelector('wz-menu-item');
-
-        if (!wzMenuItem) {
-            if(profileTries <= maxUIRetries) {
-                profileTries++;
-                setTimeout(() => addProfileToggle(), 1000);
-            } else {
-                console.log('wz-user-box not found.');
-            }
-            return;
-        }
-
-        let darkModeMenuItem  = document.createElement('wz-menu-item');
-
-        darkModeMenuItem.style     = 'pointer-events: none; border-bottom: 1px solid var(--separator_default, #e8eaed);';
-        darkModeMenuItem.innerHTML = `<wz-toggle-switch style="pointer-events: all;" checked="true" tabindex="0" name="wmeDarkMode" id="wme-dark-mode_switch">Dark Mode<input type="checkbox" name="wmeDarkMode" value="" style="display: none; visibility: hidden;"></wz-toggle-switch>`;
-
-        userBox.insertBefore(darkModeMenuItem, wzMenuItem);
-
-        darkModeSwitch = document.getElementById('wme-dark-mode_switch');
-        darkModeSwitch.addEventListener('change', toggleTheme);
-
-        // We technically call updateUI() twice since it is called per toggle option,
-        // but repeatedly calling this function is harmless.
-        updateUI();
-    }
-
-    function addSettingsToggle() {
-        let settingsDiv = document.querySelector('.settings');
-
-        if (!settingsDiv && settingsTries <= maxUIRetries) {
-            setTimeout(() => addSettingsToggle(), 1000);
-            settingsTries++;
-            return;
-        }
-
-        if (!settingsDiv) {
-            console.log('Settings div with class "settings" not found.');
-            settingsTries = 0;
-            return;
-        }
-
-        const formDiv = settingsDiv.querySelector('.settings__form');
-
-        if (formDiv) {
-            const newDiv = document.createElement('div');
-            newDiv.classList.add('settings__form-group', 'dark-mode');
-
-            const modeSelectionHTML = `
-                <div class="theme-select">
-                    <wz-label class="themes-select__label" html-for="">
-                        Color Theme
-                    </wz-label>
-                    <wz-button id="button_light_theme" color="primary" size="sm" value="">
-                        Light
-                    </wz-button>
-                    <wz-button id="button_dark_theme" color="secondary" size="sm" value="">
-                        Dark
-                    </wz-button>
-                    <wz-button id="button_auto_theme" color="secondary" size="sm" value="">
-                        Auto (Dark)
-                    </wz-button>
-                </div>
-                `;
-
-            newDiv.innerHTML = modeSelectionHTML;
-
-            formDiv.appendChild(newDiv);
-
-            // Get the wz-button by its ID
-            lightButton = document.getElementById('button_light_theme');
-            darkButton  = document.getElementById('button_dark_theme');
-            autoButton  = document.getElementById('button_auto_theme');
-
-            lightButton.addEventListener('click', changeToLight);
-            darkButton.addEventListener('click', changeToDark);
-            autoButton.addEventListener('click', changeToAuto);
-
-            // We technically call updateUI() twice since it is called per toggle option,
-            // but repeatedly calling this function is harmless.
-            updateUI();
-        } else {
-            console.log('Form div with class "settings__form" not found.');
-        }
-    }
-
-    function addThemeToggleButtons() {
-        addProfileToggle();
-        addSettingsToggle();
-    }
-
-    function FUMECheck() {
-        let FUMEuiContrast = document.getElementById('_inpUIContrast');
-
-        if (FUMEuiContrast && FUMEuiContrast.options[FUMEuiContrast.selectedIndex].text != "None") {
-            const fumeWarningMessage = `FUME UI Enhancements detected with contrast enhancements set to ` +
-                                        `${FUMEuiContrast.options[FUMEuiContrast.selectedIndex].text}. Please ` +
-                                        `set 'contrast enhancement' to 'none' to make WME Dark Mode work correctly.`;
-            // Use a long timeout to make sure the user acknowledges this message
-            // since it does break the plugin if not fixed.
-            WazeWrap.Alerts.info('Dark Mode - FUME UI Contrast Warning', fumeWarningMessage, false, false, 60000);
-        }
-    }
-
-    // We might not have the buttons loaded at this point.
-    // Inject the styles directly. The code that creates the
-    // Buttons will recall the correct change function which
-    // will highlight the correct button.
-
-    const chatRegex = new RegExp(".*://.*\.waze.com/chat.*");
-    const loginRegex = new RegExp(".*://.*\.waze\.com/.*signin.*");
-    const discussRegex = new RegExp(".*://.*\.waze\.com/discuss.*");
-
-    if (discussRegex.test(window.location.href)) {
-        // Waze Discuss does not need the majority of our CSS
-        // modifications. We load a much lower amount of CSS
-        // which targets only plugins such as the WazeBar that
-        // get loaded for Waze Discuss.
-        injectDiscussStyle();
-    } else if (!chatRegex.test(window.location.href) && !loginRegex.test(window.location.href)) {
-        // We do not need to inject the style for the chat or the
-        // login screen. These two are in iframes and implement
-        // dark mode already. We pick it up for free with the
-        // switching mechanism.
-        injectStyle();
-    }
-
-    if (!discussRegex.test(window.location.href)) {
-        setTheme();
-    }
-
-    let initCalled = false;
-    async function init() {
-        if (!initCalled) {
-            initCalled = true;
-            addThemeToggleButtons();
-            setTimeout(() => FUMECheck(), 10000);
-
-            /* Bootstrap does not exist on the profile page */
-            const profileRegex = new RegExp(".*://.*\.waze\.com/.*user.*");
-            if (!profileRegex.test(window.location.href)) {
-                await bootstrap({ scriptUpdateMonitor: { downloadUrl } });
-            }
-        }
-    }
-
-    if (W?.userscripts?.state.isInitialized) {
-        init();
+    if (theme == 'auto') {
+      // If the theme is auto, look up the system theme
+      document.documentElement.setAttribute('wz-theme', window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     } else {
+      document.documentElement.setAttribute('wz-theme', theme);
+    }
+  }
+
+  function changeToLight() {
+    setPreferredTheme('light');
+  }
+  function changeToDark() {
+    setPreferredTheme('dark');
+  }
+  function changeToAuto() {
+    setPreferredTheme('auto');
+  }
+
+  // The toggle toggles between light and the last theme ('dark' or 'auto')
+  // Since this only runs when the toggle is clicked, when being turned 'on',
+  // the current theme will always be light, which will make the last theme
+  // always dark or auto.
+  function toggleTheme(event) {
+    let theme = 'light';
+
+    if (event.target.checked) {
+      if (getPreviousTheme() == 'auto') {
+        theme = 'auto';
+      } else {
+        theme = 'dark';
+      }
+    }
+
+    setPreferredTheme(theme);
+
+    // The local storage listener will do the actual theme change.
+    // We do not need to call setTheme(...) ecplicitly here.
+  }
+
+  // Function to inject styles into the page
+  function injectStyle() {
+    if (styleInjected) return;
+    styleInjected = true;
+    let styleElement = document.createElement('style');
+    styleElement.innerHTML = cssModifications;
+    styleElement.id = 'wme-dark-mode-styles';
+    document.head.appendChild(styleElement);
+  }
+
+  function injectDiscussStyle() {
+    if (discussStyleInjected) return;
+    discussStyleInjected = true;
+    let styleElement = document.createElement('style');
+    styleElement.innerHTML = discussCSSModifications;
+    styleElement.id = 'wme-dark-mode-discuss-styles';
+    document.head.appendChild(styleElement);
+  }
+
+  function addProfileToggle() {
+    let userBox = document.querySelector('wz-user-box');
+    let wzMenuItem = userBox?.querySelector('wz-menu-item');
+
+    if (!wzMenuItem) {
+      if(profileTries <= maxUIRetries) {
+        profileTries++;
+        profileTimeoutId = setTimeout(() => addProfileToggle(), 1000);
+      } else {
+        console.log('wz-user-box not found.');
+      }
+      return;
+    }
+
+    // Clear timeout since we found the element
+    if (profileTimeoutId) {
+      clearTimeout(profileTimeoutId);
+      profileTimeoutId = null;
+    }
+
+    let darkModeMenuItem  = document.createElement('wz-menu-item');
+
+    darkModeMenuItem.style = 'pointer-events: none; border-bottom: 1px solid var(--separator_default, #e8eaed);';
+    darkModeMenuItem.innerHTML = `<wz-toggle-switch style="pointer-events: all;" checked="true" tabindex="0" name="wmeDarkMode" id="wme-dark-mode_switch">Dark Mode<input type="checkbox" name="wmeDarkMode" value="" style="display: none; visibility: hidden;"></wz-toggle-switch>`;
+
+    userBox.insertBefore(darkModeMenuItem, wzMenuItem);
+
+    darkModeSwitch = document.getElementById('wme-dark-mode_switch');
+    darkModeSwitch.addEventListener('change', toggleTheme);
+
+    // We technically call updateUI() twice since it is called per toggle option,
+    // but repeatedly calling this function is harmless.
+    updateUI();
+  }
+
+  // Add a Dark/Light toggle button to the nav bar, directly after the
+  // container element that holds the settings icon.
+  function addNavbarThemeButton() {
+    // Target the settings nav item directly by its known data-for attribute
+    const navItem = document.querySelector('wz-navigation-item[data-for="prefs"]');
+
+    if (!navItem) {
+      if (navbarThemeTries <= maxUIRetries) {
+        navbarThemeTries++;
+        navbarThemeTimeoutId = setTimeout(addNavbarThemeButton, 1000);
+      } else {
+        console.log('WME Dark Mode: settings nav item not found.');
+        navbarThemeTries = 0;
+      }
+      return;
+    }
+
+    if (navbarThemeTimeoutId) {
+      clearTimeout(navbarThemeTimeoutId);
+      navbarThemeTimeoutId = null;
+    }
+
+      // Prevent duplicate injection
+    if (document.getElementById('wme-navbar-theme-btn')) return;
+
+    // Wrap in a flex div so the button centers the same way the nav items do
+    const wrapper = document.createElement('div');
+    wrapper.style.cssText = 'display: flex; justify-content: center; align-items: center; padding-top: 12px; padding-bottom: 12px; height: auto;';
+
+    const btn = document.createElement('wz-button');
+    btn.id    = 'wme-navbar-theme-btn';
+    btn.setAttribute('size', 'sm');
+    btn.setAttribute('color', 'secondary');
+
+    wrapper.appendChild(btn);
+    navItem.insertAdjacentElement('afterend', wrapper);
+    navbarThemeButton = btn;
+
+    navbarThemeButton.addEventListener('click', () => {
+      if (getPreferredTheme() === 'light') {
+        changeToDark();
+    } else {
+        changeToLight();
+      }
+    });
+
+    updateUI();
+  }
+
+  function addThemeToggleButtons() {
+    addProfileToggle();
+    addNavbarThemeButton();
+  }
+
+  function FUMECheck() {
+    let FUMEuiContrast = document.getElementById('_inpUIContrast');
+
+    if (FUMEuiContrast && FUMEuiContrast.options[FUMEuiContrast.selectedIndex].text != 'None') {
+      const fumeWarningMessage =
+        `FUME UI Enhancements detected with contrast enhancements set to ` + `${FUMEuiContrast.options[FUMEuiContrast.selectedIndex].text}. Please ` + `set 'contrast enhancement' to 'none' to make WME Dark Mode work correctly.`;
+      // Use a long timeout to make sure the user acknowledges this message
+      // since it does break the plugin if not fixed.
+      WazeWrap.Alerts.info('Dark Mode - FUME UI Contrast Warning', fumeWarningMessage, false, false, 60000);
+    }
+  }
+
+  // We might not have the buttons loaded at this point.
+  // Inject the styles directly. The code that creates the
+  // Buttons will recall the correct change function which
+  // will highlight the correct button.
+
+  const chatRegex = new RegExp('.*://.*.waze.com/chat.*');
+  const loginRegex = new RegExp('.*://.*.waze.com/.*signin.*');
+  const discussRegex = new RegExp('.*://.*.waze.com/discuss.*');
+
+  if (discussRegex.test(window.location.href)) {
+    // Waze Discuss does not need the majority of our CSS
+    // modifications. We load a much lower amount of CSS
+    // which targets only plugins such as the WazeBar that
+    // get loaded for Waze Discuss.
+    injectDiscussStyle();
+  } else if (!chatRegex.test(window.location.href) && !loginRegex.test(window.location.href)) {
+    // We do not need to inject the style for the chat or the
+    // login screen. These two are in iframes and implement
+    // dark mode already. We pick it up for free with the
+    // switching mechanism.
+
+    injectStyle();
+  }
+
+  if (!discussRegex.test(window.location.href)) {
+    setTheme();
+  }
+
+  let initCalled = false;
+  async function init() {
+    if (!initCalled) {
+      initCalled = true;
+      addThemeToggleButtons();
+      setTimeout(() => FUMECheck(), 10000);
+
+      /* Bootstrap does not exist on the profile page */
+      const profileRegex = new RegExp('.*://.*.waze.com/.*user.*');
+      if (!profileRegex.test(window.location.href)) {
+        await bootstrap({ scriptUpdateMonitor: { downloadUrl } });
+      }
+    }
+  }
+
+  if (W?.userscripts?.state.isInitialized) {
+    init();
+  } else {
         document.addEventListener('wme-initialized',
                                   init(), {
-                                    once: true,
-                                  });
-        // Sometimes we load in without W, and we will never get a wme-initialized
-        // callback. In that case, we setup a timeout to call init anyway in a second.
-        // This currently impacts the profile page.
-        setTimeout(() => init(), 2000);
+      once: true,
+    });
+    // Sometimes we load in without W, and we will never get a wme-initialized
+    // callback. In that case, we setup a timeout to call init anyway in a second.
+    // This currently impacts the profile page.
+    setTimeout(() => init(), 2000);
+  }
+
+  mainObserver = new MutationObserver((mutationsList, observer) => {
+    for (let mutation of mutationsList) {
+      if (mutation.type === 'childList') {
+        // Check if added nodes contain a custom element
+        mutation.addedNodes.forEach((node) => {
+          if (getPreferredTheme() == 'dark') {
+            // Waze tooltips (editing disabled messages) are dynamically
+            // added blocks with shadow roots
+            // We must use JS to modify it as it is being created
+            if (node.nodeName === 'WZ-TOOLTIP-CONTENT') {
+              // Modify the style attribute if it contains a specific string
+              if (node.hasAttribute('style')) {
+                let style = node.getAttribute('style');
+
+                // Change the background color
+                if (style.includes('wz-tooltip-content-background-color')) {
+                  style = style.replace(/wz-tooltip-content-background-color:[^;]*;/, 'wz-tooltip-content-background-color: #202124;');
+                }
+
+                // Change the box shadow to be a white outline
+                if (style.includes('wz-tooltip-content-box-shadow')) {
+                  style = style.replace(/wz-tooltip-content-box-shadow:[^;]*;/, 'wz-tooltip-content-box-shadow: rgb(213, 215, 219) 0px 0px 0px 1px;');
+                }
+
+                // Update the style attribute with the modified string
+                node.setAttribute('style', style);
+              }
+            }
+
+            // UR Request text area is in a shadow root that is hard to target
+            // It is properly set-up to use the correct root color variables.
+            // Unfortunately, URC-E overrides the background color to
+            // peachpuff if append mode is on. We can fix it by using CSS to
+            // make it white and invert it so it looks correct. But we need
+            // to do it this way because of the shadow root.
+            if (node.nodeName === 'TEXTAREA') {
+              // Get the parent of the target node
+              const shadowRoot = node.parentNode.shadowRoot;
+
+              if (shadowRoot) {
+                const style = document.createElement('style');
+                style.textContent = UR_text_area;
+                // Append the <style> element to the parent node
+                shadowRoot.appendChild(style);
+              }
+            }
+
+            // EV Charger plug images: schedule the filter via debounce so we
+            // don't run it on every individual added node.
+            scheduleEVChargerFilter();
+          }
+        });
+      }
+    }
+  });
+
+  // Start observing the document or a specific container
+  mainObserver.observe(document.body, {
+    childList: true,
+    subtree: true
+  });
+
+// -----------------------------------------for the EV Charger plug image invert filter (shadow DOM) -------------------------------------------
+  // The plug-types-control only exists while the Chargers tab is open on a
+  // charging-station venue.  External CSS cannot cross shadow DOM boundaries,
+  // so we inject a <style> directly into wz-autocomplete's shadow root.
+  const EV_STYLE_ID  = 'wme-ev-charger-img-filter';
+  const EV_STYLE_CSS = '.wz-autocomplete-item img, .autocomplete-sub-menu img { filter: invert(1) !important; }';
+
+  let _evChargerAutocomplete = null; // cached element reference
+  let _evStyleInjected       = false; // true once <style> is in the shadow root
+  let _evLastSearchTime      = 0;    // throttle expensive shadow traversal
+  let _evDebounceTimer       = null; // debounce handle for mainObserver calls
+  const EV_SEARCH_COOLDOWN   = 500; // ms between full shadow-DOM searches
+
+  // Called from mainObserver on every added node – debounced so the real work
+  // only fires once after a burst of mutations settles (typically < 50 ms).
+  function scheduleEVChargerFilter() {
+    // Fast exit: style already injected and element still in the DOM.
+    if (_evStyleInjected && _evChargerAutocomplete && _evChargerAutocomplete.isConnected) return;
+    if (_evDebounceTimer) return;
+    _evDebounceTimer = setTimeout(() => {
+      _evDebounceTimer = null;
+      applyEVChargerImageFilter();
+    }, 150);
+  }
+
+  function getEVChargerShadowRoot() {
+    // Fast path: reuse cached reference while it is still in the DOM
+    if (_evChargerAutocomplete && _evChargerAutocomplete.isConnected) {
+      return _evChargerAutocomplete.shadowRoot;
+    }
+    _evChargerAutocomplete = null;
+    _evStyleInjected       = false; // element gone, reset flag
+
+    // Throttle the expensive recursive search to once per second
+    const now = Date.now();
+    if (now - _evLastSearchTime < EV_SEARCH_COOLDOWN) return null;
+    _evLastSearchTime = now;
+
+    // Try the light-DOM fast path first
+    _evChargerAutocomplete = document.querySelector(
+      '.wz-multiselect.plug-types-control wz-autocomplete'
+    );
+    if (_evChargerAutocomplete) return _evChargerAutocomplete.shadowRoot;
+
+    // Recursively search inside every shadow root on the page
+    function searchShadow(root) {
+      try {
+        const hit = root.querySelector(
+          '.wz-multiselect.plug-types-control wz-autocomplete'
+        );
+        if (hit) return hit;
+        for (const el of root.querySelectorAll('*')) {
+          if (el.shadowRoot) {
+            const result = searchShadow(el.shadowRoot);
+            if (result) return result;
+          }
+        }
+      } catch (e) { /* skip inaccessible shadow roots */ }
+      return null;
     }
 
-    const observer = new MutationObserver((mutationsList, observer) => {
-        for (let mutation of mutationsList) {
-            if (mutation.type === 'childList') {
-                // Check if added nodes contain a custom element
-                mutation.addedNodes.forEach(node => {
-                    if (getPreferredTheme() == 'dark') {
-                        // Waze tooltips (editing disabled messages) are dynamically
-                        // added blocks with shadow roots
-                        // We must use JS to modify it as it is being created
-                        if (node.nodeName === 'WZ-TOOLTIP-CONTENT') {
-                            // Modify the style attribute if it contains a specific string
-                            if (node.hasAttribute('style')) {
-                                let style = node.getAttribute('style');
+    _evChargerAutocomplete = searchShadow(document);
+    return _evChargerAutocomplete ? _evChargerAutocomplete.shadowRoot : null;
+  }
 
-                                // Change the background color
-                                if (style.includes('wz-tooltip-content-background-color')) {
-                                    style = style.replace(/wz-tooltip-content-background-color:[^;]*;/, 'wz-tooltip-content-background-color: #202124;');
-                                }
+  function applyEVChargerImageFilter() {
+    if (document.documentElement.getAttribute('wz-theme') !== 'dark') return;
+    const shadowRoot = getEVChargerShadowRoot();
+    if (!shadowRoot) return;
 
-                                // Change the box shadow to be a white outline
-                                if (style.includes('wz-tooltip-content-box-shadow')) {
-                                    style = style.replace(/wz-tooltip-content-box-shadow:[^;]*;/,
-                                                          'wz-tooltip-content-box-shadow: rgb(213, 215, 219) 0px 0px 0px 1px;');
-                                }
+    if (!shadowRoot.getElementById(EV_STYLE_ID)) {
+      const style       = document.createElement('style');
+      style.id          = EV_STYLE_ID;
+      style.textContent = EV_STYLE_CSS;
+      shadowRoot.appendChild(style);
+      _evStyleInjected = true;
+    }
+  }
+// -----------------------------------------for the EV Charger plug image invert filter (shadow DOM) -------------------------------------------
 
-                                // Update the style attribute with the modified string
-                                node.setAttribute('style', style);
-                            }
-                        }
-
-                        // UR Request text area is in a shadow root that is hard to target
-                        // It is properly set-up to use the correct root color variables.
-                        // Unfortunately, URC-E overrides the background color to
-                        // peachpuff if append mode is on. We can fix it by using CSS to
-                        // make it white and invert it so it looks correct. But we need
-                        // to do it this way because of the shadow root.
-                        if (node.nodeName === 'TEXTAREA') {
-                            // Get the parent of the target node
-                            const shadowRoot = node.parentNode.shadowRoot;
-
-                            if (shadowRoot) {
-                                const style = document.createElement('style');
-                                style.textContent = UR_text_area;
-                                // Append the <style> element to the parent node
-                                shadowRoot.appendChild(style);
-                            }
-                        }
-                    }
-                });
-            }
-        }
-    });
-
-    // Start observing the document or a specific container
-    observer.observe(document.body, {
-        childList: true,
-        subtree: true
-    });
-
-	// -----------------------------------------for the clicksaver road type chip border color override in compact mode -------------------------------------------
+  // -----------------------------------------for the clicksaver road type chip border color override in compact mode -------------------------------------------
   // Override road type chip border color from black to red
   function setBorderOnCheckedChips() {
     // Only apply if dark mode is active
@@ -1903,27 +2248,38 @@ Version
   setTimeout(setBorderOnCheckedChips, 500);
 
   // Observe for changes and re-apply as needed
-  const Chipobserver = new MutationObserver(() => {
-    // Only run if dark mode is active
-    if (document.documentElement.getAttribute('wz-theme') === 'dark') {
-      requestAnimationFrame(setBorderOnCheckedChips);
+  if (!chipObserver) {
+    chipObserver = new MutationObserver(() => {
+      // Only run if dark mode is active
+      if (document.documentElement.getAttribute('wz-theme') === 'dark') {
+        requestAnimationFrame(setBorderOnCheckedChips);
+      }
+    });
+    chipObserver.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function sandboxBootstrap() {
+    if (WazeWrap?.Ready) {
+      bootstrap({
+        scriptUpdateMonitor: { downloadUrl },
+      });
+      WazeWrap.Interface.ShowScriptUpdate(scriptName, scriptVersion, updateMessage);
+    } else {
+      setTimeout(sandboxBootstrap, 250);
     }
+  }
+
+  // Start the "sandboxed" code.
+  sandboxBootstrap();
+
+  // Cleanup function to prevent memory leaks on page unload
+  window.addEventListener('beforeunload', () => {
+    if (mainObserver) mainObserver.disconnect();
+    if (chipObserver) chipObserver.disconnect();
+    if (profileTimeoutId) clearTimeout(profileTimeoutId);
+    if (navbarThemeTimeoutId) clearTimeout(navbarThemeTimeoutId);
+    themeAbortController.abort();
   });
-  Chipobserver.observe(document.body, { childList: true, subtree: true });
 
-	function sandboxBootstrap() {
-		if (WazeWrap?.Ready) {
-            bootstrap({
-                scriptUpdateMonitor: {downloadUrl}
-            });
-			WazeWrap.Interface.ShowScriptUpdate(scriptName, scriptVersion, updateMessage);
-		} else {
-			setTimeout(sandboxBootstrap, 250);
-		}
-	}
-
-    // Start the "sandboxed" code.
-	sandboxBootstrap();
-
-	console.log(`${scriptName} initialized.`);
+  console.log(`${scriptName} initialized.`);
 })();
